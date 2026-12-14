@@ -42,7 +42,7 @@ class UpdaterTest(unittest.TestCase):
                     u.latest(u.AGENT_REPO)
         with patch.object(u, 'get', return_value='{"draft":false,"prerelease":true}'):
             with self.assertRaises(RuntimeError):
-                u.latest(u.REPO)
+                u.latest(u.AGENT_REPO)
 
     def test_target_version_required(self):
         with patch.object(u, 'latest', return_value='1.2.3'), patch.object(u, 'service_property', return_value='active'), \
@@ -83,26 +83,27 @@ class UpdaterTest(unittest.TestCase):
                  self.assertRaises(RuntimeError):
                 u.agent_asset('1.2.3')
 
-    def test_self_update_signature_and_tag(self):
+    def test_agent_signature_rejects_tampering_and_untrusted_key(self):
         key = self.root / 'test.pem'
         subprocess.run(['openssl', 'genpkey', '-algorithm', 'ED25519', '-out', key], check=True)
         pub = subprocess.check_output(['openssl', 'pkey', '-pubout', '-in', key])
-        data = Path(u.__file__).read_bytes().replace(f"VERSION = '{u.VERSION}'".encode(), b"VERSION = '9.0.0'")
-        staged = self.root / 'candidate'
-        staged.write_bytes(data)
-        sig = subprocess.check_output(['openssl', 'pkeyutl', '-sign', '-inkey', key, '-rawin', '-in', staged])
+        sig = subprocess.check_output(['openssl', 'pkeyutl', '-sign', '-inkey', key, '-rawin', '-in', self.agent])
+        u.verify(self.old, sig, pub)
         with self.assertRaises(subprocess.CalledProcessError):
-            u.verify(data, sig, u.AGENT_KEY)
-        with patch.object(u, 'RELEASE_KEY', pub):
-            for v, body, err in [('9.0.0', data + b' ', subprocess.CalledProcessError),
-                                 ('9.0.1', data, RuntimeError)]:
-                with patch.object(u, 'latest', return_value=v), patch.object(u, 'asset', side_effect=[body, sig]), \
-                     self.assertRaises(err):
-                    u.upgrade_self()
-                self.assertFalse(self.program.exists())
-            with patch.object(u, 'latest', return_value='9.0.0'), patch.object(u, 'asset', side_effect=[data, sig]):
-                u.upgrade_self()
-            self.assertEqual(self.program.read_bytes(), data)
+            u.verify(self.old, sig, u.AGENT_KEY)
+        with self.assertRaises(subprocess.CalledProcessError):
+            u.verify(self.old + b' ', sig, pub)
+
+    def test_scheduled_update_only_checks_official_agent(self):
+        self.program.write_bytes(b'unchanged')
+        original = os.umask(0o077)
+        self.addCleanup(os.umask, original)
+        with patch.dict(os.environ), patch.object(u.sys, 'argv', ['updater.py', 'update']), \
+             patch.object(u.os, 'geteuid', return_value=0), patch.object(u, 'agent_version', return_value='1.0.0'), \
+             patch.object(u, 'latest', return_value='1.0.0') as check:
+            u.main()
+            check.assert_called_once_with('monitor-probe/agent')
+        self.assertEqual(self.program.read_bytes(), b'unchanged')
 
     def test_report(self):
         db = self.root / 'hub.db'

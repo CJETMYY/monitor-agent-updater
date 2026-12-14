@@ -1,7 +1,6 @@
 #!/usr/bin/python3 -I
 """Independent, signature-checked updates for an existing monitor-probe Agent."""
 import argparse
-import ast
 from contextlib import closing
 import fcntl
 import hashlib
@@ -18,15 +17,10 @@ import time
 import urllib.error
 import urllib.request
 
-VERSION = '0.1.0'
-REPO = 'CJETMYY/monitor-agent-updater'
+VERSION = '0.2.0'
 AGENT_REPO = 'monitor-probe/agent'
 AGENT_KEY = b'''-----BEGIN PUBLIC KEY-----
 MCowBQYDK2VwAyEAmnxeKfh5WgpyEj7h8GqTQfKVNNvChbmrvuagBtxl7u8=
------END PUBLIC KEY-----
-'''
-RELEASE_KEY = b'''-----BEGIN PUBLIC KEY-----
-MCowBQYDK2VwAyEALhp5ScnAdrdHlUSIPjLOdauMludU1vD4iLBOtYUamRA=
 -----END PUBLIC KEY-----
 '''
 AGENT = Path('/opt/monitor/monitor-agent')
@@ -180,24 +174,6 @@ def upgrade_agent():
     print(f'Agent upgraded to {target}')
 
 
-def upgrade_self():
-    target = latest(REPO)
-    if version(target) <= version(VERSION):
-        return
-    data = asset(REPO, target, 'updater.py', 256 << 10)
-    verify(data, asset(REPO, target, 'updater.py.sig', 64), RELEASE_KEY)
-    compile(data, 'updater.py', 'exec')
-    versions = [ast.literal_eval(n.value) for n in ast.parse(data).body if isinstance(n, ast.Assign)
-                and any(isinstance(t, ast.Name) and t.id == 'VERSION' for t in n.targets)]
-    require(versions == [target], 'signed updater version mismatch')
-    with tempfile.TemporaryDirectory(dir=PROGRAM.parent) as tmp:
-        staged = Path(tmp) / 'updater.py'
-        atomic(staged, data, 0o755)
-        require(run(sys.executable, '-I', staged, '--version') == target, 'updater smoke test failed')
-        os.replace(staged, PROGRAM)
-    print(f'Updater {target} installed for next run')
-
-
 def telegram(token, chat, text):
     require(re.fullmatch(r'[0-9]+:[a-zA-Z0-9_-]+', token) and chat, 'missing Telegram settings')
     request = urllib.request.Request('https://api.telegram.org/bot' + token + '/sendMessage',
@@ -324,17 +300,6 @@ def install(hub_db):
     print('Enabled:', ', '.join(timers))
 
 
-def update():
-    failed = []
-    for job in (upgrade_agent, upgrade_self):
-        try:
-            job()
-        except Exception as exc:
-            print(job.__name__, 'failed:', safe_error(exc), file=sys.stderr)
-            failed.append(job.__name__)
-    require(not failed, 'update incomplete')
-
-
 def safe_error(exc):
     if isinstance(exc, RuntimeError):
         return str(exc)
@@ -362,7 +327,7 @@ def main():
         elif args.action == 'report':
             report(Path((STATE / 'hub-path').read_text()), args.test)
         else:
-            update()
+            upgrade_agent()
 
 
 if __name__ == '__main__':

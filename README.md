@@ -2,14 +2,16 @@
 
 给[极简探针 Agent](https://github.com/monitor-probe/agent) 用的非官方、非驻留升级器。每台 Linux 节点自己检查 GitHub 正式版；无需管理机、跨节点 SSH、入站端口或共用机器人凭据。可选在 Hub 所在机器上汇总上报版本，复用已有 Telegram 通知配置。
 
-## 安装
+## 安装或手动更新升级器
+
+从 v0.2.0 起，定时任务只自动升级官方 Agent，不再检查或下载升级器的新版本。更新升级器时，核对新版本的摘要后重新执行下方安装命令；汇总主机可再执行下方带 `--hub-db` 的安装命令刷新汇总单元。
 
 前提：已按[官方文档](https://monitor-document.pages.dev/install/agent)接入并运行 `monitor-agent.service`，二进制在 `/opt/monitor/monitor-agent`。需要 systemd、Python 3.11+（含 sqlite3）、OpenSSL 3+、CA 证书和 GitHub 网络访问。支持 x86_64 和 aarch64。首次安装命令需要 curl 和 sha256sum。以 root 登录可去掉 `sudo`。
 
 先通过可信渠道确认下面的版本和 SHA-256，再执行。命令在临时目录下载固定版本，通过校验才安装，不会修改 Agent 的注册信息。
 
 ```sh
-sudo sh -ec 'd=$(mktemp -d); trap "rm -rf -- $d" EXIT; cd "$d"; curl --proto "=https" --proto-redir "=https" -fsSL "https://github.com/CJETMYY/monitor-agent-updater/releases/download/v0.1.0/updater.py" -o updater.py; echo "246bc9b87850a8b89b9040c645491062d4e04c16179632d92f5163ab0563dc96  updater.py" | sha256sum -c -; /usr/bin/python3 -I updater.py install'
+sudo sh -ec 'd=$(mktemp -d); trap "rm -rf -- $d" EXIT; cd "$d"; curl --proto "=https" --proto-redir "=https" -fsSL "https://github.com/CJETMYY/monitor-agent-updater/releases/download/v0.2.0/updater.py" -o updater.py; echo "e1c37bfe2740091f4e4fb62709e3c1a434a5d9c70c4302244be8dc901b3e0e36  updater.py" | sha256sum -c -; /usr/bin/python3 -I updater.py install'
 ```
 
 安装会启用 `monitor-agent-updater.timer`。每天 UTC 16:00–16:10（北京时间次日 00:00–00:10）运行，错过会补跑。失败后每 15 分钟重试，两小时内最多启动三次。已是新版时不替换、不重启。可在 `/etc/default/monitor-agent-updater` 配置本机 `HTTPS_PROXY`，不要把代理凭据提交到仓库。
@@ -36,10 +38,10 @@ sudo /usr/bin/python3 -I /usr/local/lib/monitor-agent-updater/updater.py report 
 
 ## 信任边界
 
-[官方不建议定时以 root 直接执行 Hub 下发的安装脚本](https://monitor-document.pages.dev/install/batch)。本项目不从 Hub 接收更新命令或脚本。自动更新仍意味着信任以下签名者：
+[官方不建议定时以 root 直接执行 Hub 下发的安装脚本](https://monitor-document.pages.dev/install/batch)。本项目不从 Hub 接收更新命令或脚本。
 
 - Agent：使用 GitHub Release 的 SHA-256 清单、ELF 架构和内置的官方 Ed25519 公钥验证二进制，核对实际版本，不降级。原子替换后要求服务稳定且新进程日志出现 `connected to `，否则恢复旧文件并尝试重启。意外中断时下次运行先恢复未完成的替换。
-- 升级器：独立的 Ed25519 公钥验证 `updater.py.sig`，检查版本并试运行 `--version` 后原子替换，下次运行生效。只更新程序，不自动改写 systemd 单元。签名密钥泄露可能影响所有节点；初次安装的信任来自你核对的摘要，不是在线下载的同源公钥。
+- 升级器：手动选择固定版本并核对可信来源的 SHA-256。v0.2.0 附带的 `updater.py.sig` 仅供 v0.1.0 验证这次过渡更新，新版不需要项目签名密钥。若旧版错过过渡版本，请手动安装。
 
 ## 卸载
 
@@ -57,4 +59,4 @@ sudo rm -rf /usr/local/lib/monitor-agent-updater /var/lib/monitor-agent-updater
 
 ## 维护
 
-`python3 -m unittest` 执行离线测试。发布者调整 `VERSION` 后，执行 `python3 release.py /path/outside/repository/release.pem` 生成并验证 `dist/updater.py` 和 `dist/updater.py.sig`，更新安装命令，发布到对应的 `vX.Y.Z` 正式 Release。签名私钥不放入仓库、CI 或节点。自行分叉时应先替换 `REPO` 和 `RELEASE_KEY` 并建立自己的信任起点。
+`python3 -m unittest` 执行离线测试。发布者调整 `VERSION` 后执行 `python3 release.py`，更新安装命令，发布 `dist/vX.Y.Z/updater.py` 到对应的正式 Release。无需维护本项目签名密钥。
